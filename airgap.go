@@ -53,10 +53,13 @@ func Params(network string) (*chaincfg.Params, error) {
 	return nil, errors.New("unsupported network " + network)
 }
 
-// networkName returns the name the device uses for chain parameters.
-func networkName(params *chaincfg.Params) string {
-	if params.Net == chaincfg.TestNet3Params().Net {
-		return Testnet3
+// NetworkName returns the name the device uses for chain parameters.
+func NetworkName(params *chaincfg.Params) (string, error) {
+	switch params.Net {
+	case chaincfg.MainNetParams().Net:
+		return Mainnet, nil
+	case chaincfg.TestNet3Params().Net:
+		return Testnet3, nil
 	}
-	return Mainnet
+	return "", errors.New("unsupported network " + params.Name)
 }

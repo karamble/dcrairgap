@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/decred/dcrd/chaincfg/chainhash"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
@@ -17,6 +18,7 @@ import (
 	"github.com/decred/dcrd/wire"
 
 	"github.com/karamble/dcrairgap/internal/cbor"
+	"github.com/karamble/dcrairgap/ur"
 )
 
 const (
@@ -124,6 +126,24 @@ func DecodeMessageSignature(data []byte) (*MessageSignature, error) {
 		return fail(errors.New("trailing bytes"))
 	}
 	return s, nil
+}
+
+// ParseMessageSignature reads what the device returns for a message request:
+// the bytes of a <stem>-signed.dcrmsg file or a scanned UR:DCR-SIGNATURE
+// code.
+func ParseMessageSignature(data []byte) (*MessageSignature, error) {
+	text := strings.TrimSpace(string(data))
+	if len(text) > 3 && strings.EqualFold(text[:3], "ur:") {
+		urType, payload, err := ur.Decode(strings.Fields(text)...)
+		if err != nil {
+			return nil, err
+		}
+		if urType != URSignature {
+			return nil, fmt.Errorf("code is %q, not a message signature", urType)
+		}
+		data = payload
+	}
+	return DecodeMessageSignature(data)
 }
 
 // Base64 returns the signature in the form dcrwallet and dcrd verify.

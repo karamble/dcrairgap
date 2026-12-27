@@ -203,11 +203,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, payload, err := unwrap(data)
-		if err != nil {
-			return err
-		}
-		sig, err := dcrairgap.DecodeMessageSignature(payload)
+		sig, err := dcrairgap.ParseMessageSignature(data)
 		if err != nil {
 			return err
 		}

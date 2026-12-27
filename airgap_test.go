@@ -379,9 +379,17 @@ func TestMessageSignatureFromDevice(t *testing.T) {
 	if !bytes.Equal(payload, file) {
 		t.Fatal("the scanned code and the file differ")
 	}
-	sig, err := DecodeMessageSignature(file)
+	sig, err := ParseMessageSignature(file)
 	if err != nil {
 		t.Fatal(err)
+	}
+	scanned, err := ParseMessageSignature(read(t, "message-signature.ur"))
+	if err != nil || !reflect.DeepEqual(scanned, sig) {
+		t.Fatalf("scanned code reads as %+v (%v)", scanned, err)
+	}
+	// The same answer under another type is not what the device sends.
+	if _, err := ParseMessageSignature([]byte(ur.Encode(URSignedTx, file))); err == nil {
+		t.Error("a code of another type was read as a signature")
 	}
 	if sig.Network != Mainnet || sig.AccountFP != fp || sig.Address != "DsWVD9Ra5bV5aoBF4LB7uQCBAg3GYs1jS69" {
 		t.Fatalf("unexpected answer %+v", sig)
@@ -420,5 +428,21 @@ func TestSignedSeriesWithRepairFrames(t *testing.T) {
 	}
 	if err := deviceRequest(t).Matches(tx); err == nil {
 		t.Error("transaction matched another request")
+	}
+}
+
+func TestNetworkName(t *testing.T) {
+	for name, params := range map[string]*chaincfg.Params{Mainnet: chaincfg.MainNetParams(), Testnet3: chaincfg.TestNet3Params()} {
+		got, err := NetworkName(params)
+		if err != nil || got != name {
+			t.Errorf("%s: got %q (%v)", name, got, err)
+		}
+		back, err := Params(got)
+		if err != nil || back.Net != params.Net {
+			t.Errorf("%s does not map back to its parameters", got)
+		}
+	}
+	if _, err := NetworkName(chaincfg.SimNetParams()); err == nil {
+		t.Error("simnet got a device network name")
 	}
 }

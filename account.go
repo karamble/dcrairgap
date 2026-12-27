@@ -68,7 +68,9 @@ func (a *Account) check(wantFP *[4]byte) error {
 	if err != nil {
 		return err
 	}
-	a.Network = networkName(params)
+	if a.Network, err = NetworkName(params); err != nil {
+		return err
+	}
 	key, err := accountKey(a.XPub, params)
 	if err != nil {
 		return err
@@ -121,7 +123,7 @@ func parseBareKey(xpub string) ([]Account, error) {
 		if err != nil {
 			continue
 		}
-		a := Account{Network: networkName(params), Index: key.ChildNum() - hardened, XPub: xpub}
+		a := Account{Network: params.Name, Index: key.ChildNum() - hardened, XPub: xpub}
 		if err := a.check(nil); err != nil {
 			return nil, err
 		}
