@@ -1,0 +1,20 @@
+# Test data
+
+Made on 2026-12-27 with `passport-decred` (commit 8ed4460, dcr-rs 0.6.3) running
+in Foundation's KeyOS SDK 1.1.0 simulator. The account belongs to the simulator's
+default seed; nothing here is secret.
+
+| File | Made by | What |
+|---|---|---|
+| `account.ur` | device | pairing code `UR:DCR-ACCOUNT` of account 0 |
+| `account.dcracct` | device | the same account as a file |
+| `request.dcrtx` | dcr-rs 0.6.3 | format 3 sign request spending a made-up 1 DCR output |
+| `signed.dcrtx` | device | the transaction the device signed for it |
+| `signed-frames.txt` | device | two captured frames of its `UR:DCR-SIGNED-TX` series |
+| `request-part1.ur`, `request-part2.ur` | host | the request as a two-part series the device scanned |
+| `balance.ur` | host | a `UR:DCR-BALANCE` the device scanned and showed |
+| `send.dcrtx` | host | a sign request built with `cmd/dcrairgap` |
+| `send-signed-frames.txt` | device | the whole `UR:DCR-SIGNED-TX` loop it showed for `send.dcrtx`, two parts and two repair frames, repair frames first |
+| `message.dcrmsg` | host | a request to sign "dcrairgap simulator check" with address 0/3 |
+| `message-signed.dcrmsg` | device | its answer as a file |
+| `message-signature.ur` | device | the same answer scanned from its `UR:DCR-SIGNATURE` code |

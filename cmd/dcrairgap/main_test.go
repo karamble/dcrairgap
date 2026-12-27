@@ -1,0 +1,226 @@
+// Copyright (c) 2015-2026 The Decred developers
+// Use of this source code is governed by an ISC
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/karamble/dcrairgap"
+)
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func runTool(t *testing.T, stdin []byte, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := run(args, bytes.NewReader(stdin), &out)
+	return out.String(), err
+}
+
+func TestDecodeNamesEveryFixture(t *testing.T) {
+	parts := string(fixture(t, "request-part1.ur")) + "\n" + string(fixture(t, "request-part2.ur"))
+	tests := []struct {
+		input []byte
+		kind  string
+	}{
+		{fixture(t, "account.ur"), "accounts"},
+		{fixture(t, "account.dcracct"), "accounts"},
+		{fixture(t, "request.dcrtx"), "sign request"},
+		{[]byte(parts), "sign request"},
+		{fixture(t, "signed.dcrtx"), "signed transaction"},
+		{fixture(t, "balance.ur"), "balance"},
+	}
+	for _, tc := range tests {
+		out, err := runTool(t, tc.input, "decode")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.kind, err)
+		}
+		var got struct{ Kind string }
+		if err := json.Unmarshal([]byte(out), &got); err != nil || got.Kind != tc.kind {
+			t.Errorf("got kind %q (%v), want %q", got.Kind, err, tc.kind)
+		}
+	}
+	if _, err := runTool(t, []byte("not an exchange file"), "decode"); err == nil {
+		t.Error("other text was described")
+	}
+}
+
+func TestRequestFromSpecMatchesDcrRsBytes(t *testing.T) {
+	want := fixture(t, "request.dcrtx")
+	req, err := dcrairgap.DecodeSignRequest(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type in struct {
+		PrevTx    string `json:"prevTx"`
+		PrevIndex uint32 `json:"prevIndex"`
+		Branch    uint32 `json:"branch"`
+		Index     uint32 `json:"index"`
+	}
+	type out struct {
+		PkScript string          `json:"pkScript"`
+		Value    int64           `json:"value"`
+		Change   *dcrairgap.Path `json:"change,omitempty"`
+	}
+	spec := struct {
+		AccountFP string `json:"accountFp"`
+		Inputs    []in   `json:"inputs"`
+		Outputs   []out  `json:"outputs"`
+	}{AccountFP: hex.EncodeToString(req.AccountFP[:])}
+	for _, i := range req.Inputs {
+		spec.Inputs = append(spec.Inputs, in{hex.EncodeToString(i.PrevTxPrefix), i.PrevIndex, i.Branch, i.Index})
+	}
+	for _, o := range req.Outputs {
+		spec.Outputs = append(spec.Outputs, out{hex.EncodeToString(o.PkScript), o.Value, o.Change})
+	}
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := runTool(t, specJSON, "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Fatalf("request built from the spec differs from the fixture:\n got %x\nwant %x", got, want)
+	}
+
+	spec.Inputs[0].PrevIndex = 9
+	bad, _ := json.Marshal(spec)
+	if _, err := runTool(t, bad, "request"); err == nil {
+		t.Error("an output the funding transaction does not have was accepted")
+	}
+	extra := strings.Replace(string(specJSON), "{", `{"fee":1,`, 1)
+	if _, err := runTool(t, []byte(extra), "request"); err == nil {
+		t.Error("an unknown spec field was accepted")
+	}
+}
+
+func TestCheckSignedTransaction(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata")
+	out, err := runTool(t, nil, "check", filepath.Join(dir, "request.dcrtx"), filepath.Join(dir, "signed.dcrtx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := dcrairgap.ParseSignedTx(fixture(t, "signed.dcrtx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out) != tx.TxHash().String() {
+		t.Fatalf("printed %q", out)
+	}
+
+	tx.TxOut[0].Value++
+	changed, err := tx.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "changed.dcrtx")
+	if err := os.WriteFile(other, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runTool(t, nil, "check", filepath.Join(dir, "request.dcrtx"), other); err == nil {
+		t.Error("a transaction with a changed output passed the check")
+	}
+	// Signed by the device for another request that spends the same coin.
+	if _, err := runTool(t, nil, "check", filepath.Join(dir, "request.dcrtx"), filepath.Join(dir, "send-signed-frames.txt")); err == nil {
+		t.Error("the transaction of another request passed the check")
+	}
+	if _, err := runTool(t, nil, "check", filepath.Join(dir, "send.dcrtx"), filepath.Join(dir, "send-signed-frames.txt")); err != nil {
+		t.Errorf("scanned frames of the right request: %v", err)
+	}
+
+	tx.TxOut[0].Value--
+	script := tx.TxIn[0].SignatureScript
+	script[len(script)/4] ^= 1
+	damaged, err := tx.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runTool(t, nil, "check", filepath.Join(dir, "request.dcrtx"), other); err == nil {
+		t.Error("a transaction with a damaged signature passed the check")
+	}
+}
+
+func TestURAndOutputFile(t *testing.T) {
+	out, err := runTool(t, fixture(t, "request.dcrtx"), "ur", "-type", dcrairgap.URSignRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := string(fixture(t, "request-part1.ur")) + "\n" + string(fixture(t, "request-part2.ur")) + "\n"
+	if out != want {
+		t.Fatalf("parts differ from the ones the device scanned:\n%s", out)
+	}
+
+	file := filepath.Join(t.TempDir(), "balance.dcr")
+	if _, err := runTool(t, nil, "balance", "-o", file, "-atoms", "1234560000", "-fp", "6ebc8332", "-via", "test"); err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := dcrairgap.ParseBalance(text)
+	if err != nil || b.Atoms != 1234560000 || b.AccountFP == nil || b.Via != "test" {
+		t.Fatalf("balance file reads back as %+v (%v)", b, err)
+	}
+	if _, err := runTool(t, nil, "balance", "-atoms", "1", "-fp", "6ebc"); err == nil {
+		t.Error("a short fingerprint was accepted")
+	}
+}
+
+func TestMessageRequestMatchesModule(t *testing.T) {
+	out, err := runTool(t, nil, "message", "-m", "hello", "-index", "3", "-fp", "6ebc8332")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := dcrairgap.MessageRequest{Network: dcrairgap.Mainnet, Index: 3, AccountFP: &[4]byte{0x6e, 0xbc, 0x83, 0x32}, Message: "hello"}
+	want, err := m.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != string(want) {
+		t.Fatalf("got %x, want %x", out, want)
+	}
+	if _, err := runTool(t, nil, "message", "-index", "3"); err == nil {
+		t.Error("an empty message was accepted")
+	}
+	if _, err := runTool(t, nil, "nonsense"); err == nil {
+		t.Error("an unknown command was accepted")
+	}
+}
+
+func TestVerifyDeviceSignature(t *testing.T) {
+	out, err := runTool(t, fixture(t, "message-signature.ur"), "verify", "-m", "dcrairgap simulator check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "DsWVD9Ra5bV5aoBF4LB7uQCBAg3GYs1jS69\n") {
+		t.Fatalf("printed %q", out)
+	}
+	if _, err := runTool(t, fixture(t, "message-signed.dcrmsg"), "verify", "-m", "another message"); err == nil {
+		t.Error("signature verified for another message")
+	}
+	out, err = runTool(t, fixture(t, "message-signed.dcrmsg"), "decode")
+	if err != nil || !strings.Contains(out, `"kind": "message signature"`) {
+		t.Fatalf("decode gave %q (%v)", out, err)
+	}
+}
