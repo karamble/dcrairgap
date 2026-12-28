@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/karamble/dcrairgap/internal/cbor"
-	"seedhammer.com/bc/fountain"
+	"github.com/karamble/dcrairgap/internal/fountain"
 )
 
 // testMessage returns n bytes that do not repeat.
@@ -37,7 +37,20 @@ func seriesShape(msgLen int) (total, fragLen int) {
 // library builds it, plain for the first parts and mixed after them.
 func fountainFrame(urType string, msg []byte, seqNum int) string {
 	total, _ := seriesShape(len(msg))
-	return fmt.Sprintf("ur:%s/%d-%d/%s", urType, seqNum, total, encodeMinimal(fountain.Encode(msg, seqNum, total)))
+	return fmt.Sprintf("ur:%s/%d-%d/%s", urType, seqNum, total, encodeMinimal(frameBody(msg, seqNum, total)))
+}
+
+// frameBody returns the CBOR of frame seqNum as the standard lays it out:
+// frame number, part count, message length, checksum, data.
+func frameBody(msg []byte, seqNum, total int) []byte {
+	var w cbor.Writer
+	w.Array(5)
+	w.Uint(uint64(seqNum))
+	w.Uint(uint64(total))
+	w.Uint(uint64(len(msg)))
+	w.Uint(uint64(crc32.ChecksumIEEE(msg)))
+	w.ByteString(fountain.Mix(msg, uint32(seqNum), total))
+	return w.Bytes()
 }
 
 // rawFrame returns a frame with exactly the given numbers.
@@ -99,7 +112,7 @@ func TestDeviceFountainStream(t *testing.T) {
 		}
 		data := body[len(body)-fragLen:]
 		// The device's frame is the one the standard gives for its number.
-		if !bytes.Equal(body, fountain.Encode(want, seq, total)) {
+		if !bytes.Equal(body, frameBody(want, seq, total)) {
 			t.Fatalf("frame %d differs from the standard's frame", seq)
 		}
 		if !bytes.Equal(data, padded[:fragLen]) && !bytes.Equal(data, padded[fragLen:]) {
@@ -202,7 +215,7 @@ func TestFrameCapEndsAStarvedSeries(t *testing.T) {
 	// Frames that all carry the first fragment never complete the series.
 	var starving []string
 	for seq := total + 1; len(starving) <= maxFrames(total); seq++ {
-		if bytes.HasSuffix(fountain.Encode(msg, seq, total), msg[:fragLen]) {
+		if bytes.Equal(fountain.Mix(msg, uint32(seq), total), msg[:fragLen]) {
 			starving = append(starving, fountainFrame("dcr-signed-tx", msg, seq))
 		}
 	}
@@ -215,8 +228,8 @@ func TestFrameCapEndsAStarvedSeries(t *testing.T) {
 			}
 		}
 	}
-	if _, err := d.Receive(starving[maxFrames(total)]); err == nil {
-		t.Fatal("frame beyond the cap accepted")
+	if _, err := d.Receive(starving[maxFrames(total)]); err == nil || !strings.Contains(err.Error(), "start again") {
+		t.Fatalf("frame beyond the cap: %v", err)
 	}
 	if done, err := d.Receive(fountainFrame("dcr-signed-tx", msg, 2)); err == nil || done {
 		t.Fatal("failed decoder took another frame")
@@ -288,15 +301,14 @@ func fuzzFrame(seq uint32, total uint16, msgLen, sum uint32, frag []byte) []byte
 
 func FuzzDecoderFrames(f *testing.F) {
 	msg := testMessage(700)
-	total, fragLen := seriesShape(len(msg))
+	total, _ := seriesShape(len(msg))
 	sum := crc32.ChecksumIEEE(msg)
 	var plain, mixed []byte
 	for i := 0; i < total; i++ {
-		plain = append(plain, fuzzFrame(uint32(i+1), uint16(total), uint32(len(msg)), sum, fountain.Encode(msg, i+1, total)[len(fountain.Encode(msg, i+1, total))-fragLen:])...)
+		plain = append(plain, fuzzFrame(uint32(i+1), uint16(total), uint32(len(msg)), sum, fountain.Mix(msg, uint32(i+1), total))...)
 	}
 	for seq := total + 1; seq < 4*total; seq++ {
-		enc := fountain.Encode(msg, seq, total)
-		mixed = append(mixed, fuzzFrame(uint32(seq), uint16(total), uint32(len(msg)), sum, enc[len(enc)-fragLen:])...)
+		mixed = append(mixed, fuzzFrame(uint32(seq), uint16(total), uint32(len(msg)), sum, fountain.Mix(msg, uint32(seq), total))...)
 	}
 	f.Add(plain)
 	f.Add(mixed)

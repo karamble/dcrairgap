@@ -24,9 +24,13 @@ animated QR code, and collects scanned frames back into the payload. The
 device shows a long answer as an endless stream: each part once, then frames
 that mix several parts. `ur.Decoder` completes from any sufficient set of
 them, so a frame the camera missed does not matter. The mixing follows
-BCR-2020-005 and is resolved with `seedhammer.com/bc/fountain`. The decoder
-checks every frame before that code sees it and bounds the size of a series
-and the number of frames it keeps.
+BCR-2020-005. The code that selects and resolves the mixed frames lives in
+`internal/fountain`; it is adapted from the public domain implementation of
+seedhammer.com and checked against the standard's vectors and against frames
+recorded off the device. The decoder bounds the size of a series and the
+number of frames it keeps.
+
+The module depends on the dcrd modules only.
 
 ## Use
 

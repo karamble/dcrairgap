@@ -17,7 +17,7 @@ import (
 	"strings"
 
 	"github.com/karamble/dcrairgap/internal/cbor"
-	"seedhammer.com/bc/fountain"
+	"github.com/karamble/dcrairgap/internal/fountain"
 )
 
 // bytewords is the BCR-2020-012 word list, 256 four-letter words.
@@ -29,8 +29,8 @@ const MaxFragment = 160
 // Bounds on a scanned series: its part count, the length of one fragment and
 // the length of the message.
 const (
-	maxParts       = 512
-	maxFragmentLen = 1024
+	maxParts       = fountain.MaxParts
+	maxFragmentLen = fountain.MaxFragmentLen
 	maxMessage     = 256 << 10
 )
 
@@ -119,7 +119,7 @@ type Decoder struct {
 	msgLen   int
 	checksum uint32
 	seen     map[uint32]struct{}
-	fountain fountain.Decoder
+	fountain *fountain.Decoder
 	payload  []byte
 	done     bool
 	failed   error
@@ -127,7 +127,7 @@ type Decoder struct {
 
 // maxFrames bounds the distinct frames taken for a series of total parts,
 // which bounds the memory and the work of resolving them.
-func maxFrames(total int) int { return 4*total + 32 }
+func maxFrames(total int) int { return fountain.MaxFrames(total) }
 
 // Receive takes one scanned code and reports whether the resource is complete.
 // A decoder that failed on a series keeps failing; start a new one.
@@ -191,34 +191,33 @@ func (d *Decoder) Receive(code string) (bool, error) {
 		return false, errors.New("ur: inconsistent part")
 	}
 	if d.seen == nil {
+		solver, err := fountain.NewDecoder(int(total), len(frag), int(msgLen), uint32(sum))
+		if err != nil {
+			return false, errors.New("ur: inconsistent part")
+		}
 		d.urType, d.total, d.fragLen = urType, int(total), len(frag)
 		d.msgLen, d.checksum = int(msgLen), uint32(sum)
 		d.seen = make(map[uint32]struct{})
+		d.fountain = solver
 	} else if int(total) != d.total || len(frag) != d.fragLen || int(msgLen) != d.msgLen || uint32(sum) != d.checksum {
 		return false, errors.New("ur: part of another series")
 	}
 	if _, ok := d.seen[uint32(seqNum)]; ok {
 		return false, nil
 	}
-	if len(d.seen) >= maxFrames(d.total) {
-		d.failed = errors.New("ur: too many frames without a result, start again")
+	// The solver takes a bounded number of frames for a series.
+	if err := d.fountain.Add(uint32(seqNum), frag); err != nil {
+		d.failed = errors.New("ur: frame not accepted")
+		if errors.Is(err, fountain.ErrTooManyFrames) {
+			d.failed = errors.New("ur: too many frames without a result, start again")
+		}
 		return false, d.failed
 	}
 	d.seen[uint32(seqNum)] = struct{}{}
-
-	// The fountain decoder gets the frame as written here from the checked
-	// values, never the scanned bytes.
-	var w cbor.Writer
-	w.Array(5)
-	w.Uint(seqNum)
-	w.Uint(total)
-	w.Uint(msgLen)
-	w.Uint(sum)
-	w.ByteString(frag)
-	msg, err := d.resolve(w.Bytes())
+	msg, err := d.fountain.Result()
 	if err != nil {
-		d.failed = err
-		return false, err
+		d.failed = errors.New("ur: series checksum mismatch")
+		return false, d.failed
 	}
 	if msg == nil {
 		return false, nil
@@ -231,24 +230,6 @@ func (d *Decoder) Receive(code string) (bool, error) {
 	return true, nil
 }
 
-// resolve hands one checked frame to the fountain decoder and returns the
-// message once the frames suffice. A fault inside it is returned as an error.
-func (d *Decoder) resolve(frame []byte) (msg []byte, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			msg, err = nil, errors.New("ur: frames could not be resolved")
-		}
-	}()
-	if err := d.fountain.Add(frame); err != nil {
-		return nil, errors.New("ur: frame not accepted")
-	}
-	msg, err = d.fountain.Result()
-	if err != nil {
-		return nil, errors.New("ur: series checksum mismatch")
-	}
-	return msg, nil
-}
-
 // Progress estimates how far the resource is, from 0 to 1. It reaches 1 only
 // when the resource is complete.
 func (d *Decoder) Progress() float64 {
@@ -258,7 +239,7 @@ func (d *Decoder) Progress() float64 {
 	if d.seen == nil {
 		return 0
 	}
-	return math.Min(float64(d.fountain.Progress()), 0.99)
+	return math.Min(d.fountain.Progress(), 0.99)
 }
 
 // Result returns the type and payload of a completed resource.
