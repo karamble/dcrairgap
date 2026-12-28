@@ -198,8 +198,29 @@ func TestURAndOutputFile(t *testing.T) {
 	if err != nil || b.Atoms != 1234560000 || b.AccountFP == nil || b.Via != "test" {
 		t.Fatalf("balance file reads back as %+v (%v)", b, err)
 	}
+	if b.NextIndex != nil || strings.Contains(string(text), "next_index") {
+		t.Fatalf("a next index was written without the flag: %q", text)
+	}
 	if _, err := runTool(t, nil, "balance", "-atoms", "1", "-fp", "6ebc"); err == nil {
 		t.Error("a short fingerprint was accepted")
+	}
+
+	out, err = runTool(t, nil, "balance", "-atoms", "5", "-fp", "6ebc8332", "-next-index", "0")
+	if err != nil || !strings.HasSuffix(out, "next_index=0\n") {
+		t.Fatalf("next index 0: %q (%v)", out, err)
+	}
+	out, err = runTool(t, nil, "balance", "-atoms", "5", "-fp", "6ebc8332", "-next-index", "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := runTool(t, []byte(out), "decode")
+	if err != nil || !strings.Contains(view, `"nextIndex": 7`) {
+		t.Fatalf("decode does not show the next index: %v\n%s", err, view)
+	}
+	for _, bad := range []string{"2147483648", "4294967296"} {
+		if _, err := runTool(t, nil, "balance", "-atoms", "5", "-next-index", bad); err == nil {
+			t.Errorf("next index %s was accepted", bad)
+		}
 	}
 }
 

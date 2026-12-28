@@ -7,6 +7,7 @@ package dcrairgap
 import (
 	"bytes"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -246,6 +247,9 @@ func TestBalanceText(t *testing.T) {
 	if strings.Contains(string(text), "fiat") || strings.Contains(string(text), "account_fp") {
 		t.Fatalf("empty fields written: %q", text)
 	}
+	if back.NextIndex != nil || strings.Contains(string(text), "next_index") {
+		t.Fatalf("a next index appeared that was not set: %q", text)
+	}
 	for name, bad := range map[string]*Balance{
 		"negative":   {Network: Mainnet, Atoms: -1},
 		"over":       {Network: Mainnet, Atoms: dcrutil.MaxAmount + 1},
@@ -256,6 +260,46 @@ func TestBalanceText(t *testing.T) {
 	} {
 		if _, err := bad.Text(); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestBalanceNextIndex(t *testing.T) {
+	plain := &Balance{Network: Mainnet, Atoms: 5, Via: "test"}
+	without, err := plain.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, idx := range []uint32{0, 3, hardened - 1} {
+		b := *plain
+		b.NextIndex = &idx
+		text, err := b.Text()
+		if err != nil {
+			t.Fatalf("index %d: %v", idx, err)
+		}
+		// The line comes last, so a balance without it is the same bytes as
+		// before.
+		if want := string(without) + fmt.Sprintf("next_index=%d\n", idx); string(text) != want {
+			t.Fatalf("index %d: text %q", idx, text)
+		}
+		back, err := ParseBalance(text)
+		if err != nil || back.NextIndex == nil || *back.NextIndex != idx {
+			t.Fatalf("index %d: read back %+v (%v)", idx, back, err)
+		}
+	}
+	over := uint32(hardened)
+	if _, err := (&Balance{Network: Mainnet, NextIndex: &over}).Text(); err == nil {
+		t.Error("a hardened index was written")
+	}
+	if b, err := ParseBalance([]byte("dcr=1\nnext_index=\n")); err != nil || b.NextIndex != nil {
+		t.Errorf("empty index: %+v (%v)", b, err)
+	}
+	if b, err := ParseBalance([]byte("dcr=1\n NEXT_INDEX = 12 \n")); err != nil || b.NextIndex == nil || *b.NextIndex != 12 {
+		t.Errorf("spaced index: %+v (%v)", b, err)
+	}
+	for _, bad := range []string{"2147483648", "4294967296", "-1", "1.5", "abc", "0x10"} {
+		if _, err := ParseBalance([]byte("dcr=1\nnext_index=" + bad + "\n")); err == nil {
+			t.Errorf("index %q was accepted", bad)
 		}
 	}
 }

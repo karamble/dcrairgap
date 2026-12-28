@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 
@@ -154,12 +155,20 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		fs.StringVar(&b.Via, "via", "", "sender shown on the device")
 		fs.StringVar(&b.AsOf, "asof", "", "moment shown on the device")
 		fp := fs.String("fp", "", "account fingerprint, hex")
+		next := fs.Int64("next-index", -1, "index of the next receive address, left out when negative")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
 		var err error
 		if b.AccountFP, err = fingerprint(*fp); err != nil {
 			return err
+		}
+		if *next >= 0 {
+			if *next > math.MaxUint32 {
+				return errors.New("next address index out of range")
+			}
+			idx := uint32(*next)
+			b.NextIndex = &idx
 		}
 		text, err := b.Text()
 		if err != nil {
@@ -351,6 +360,9 @@ func describe(data []byte) (any, error) {
 			v := map[string]any{"network": b.Network, "atoms": b.Atoms, "fiat": b.Fiat, "currency": b.Currency, "via": b.Via, "asof": b.AsOf}
 			if b.AccountFP != nil {
 				v["accountFp"] = hex.EncodeToString(b.AccountFP[:])
+			}
+			if b.NextIndex != nil {
+				v["nextIndex"] = *b.NextIndex
 			}
 			return result{"balance", v}, nil
 		} else if urType != "" {
