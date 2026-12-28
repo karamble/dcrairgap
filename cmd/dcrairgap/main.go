@@ -327,6 +327,20 @@ func describe(data []byte) (any, error) {
 			return nil, err
 		}
 	}
+	if urType == dcrairgap.URSignMessage || urType == "" {
+		if m, err := dcrairgap.DecodeMessageRequest(payload); err == nil {
+			v := map[string]any{"network": m.Network, "account": m.Account, "branch": m.Branch, "index": m.Index, "message": m.Message}
+			if m.AccountFP != nil {
+				v["accountFp"] = hex.EncodeToString(m.AccountFP[:])
+			}
+			if m.ExpectedAddress != "" {
+				v["expectedAddress"] = m.ExpectedAddress
+			}
+			return result{"message request", v}, nil
+		} else if urType != "" {
+			return nil, err
+		}
+	}
 	if urType == dcrairgap.URSignature || urType == "" {
 		if sig, err := dcrairgap.DecodeMessageSignature(payload); err == nil {
 			return result{"message signature", map[string]string{

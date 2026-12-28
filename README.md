@@ -28,6 +28,10 @@ BCR-2020-005 and is resolved with `seedhammer.com/bc/fountain`. The decoder
 checks every frame before that code sees it and bounds the size of a series
 and the number of frames it keeps.
 
+A message signing request carries a message of at most 4096 bytes of text,
+the most the device signs. `MessageRequest.Encode` writes one and
+`DecodeMessageRequest` reads one back, accepting what the device accepts.
+
 ## Use
 
 ```go

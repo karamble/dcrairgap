@@ -19,5 +19,6 @@ default seed; nothing here is secret.
 | `net-signed.dcrtx` | device | the transaction the hardened app (passport-decred `f3d5e96`) signed for it |
 | `net-signed-stream.txt` | device | five frames of the endless `UR:DCR-SIGNED-TX` stream it showed for it, all numbered above the part count |
 | `message.dcrmsg` | host | a request to sign "dcrairgap simulator check" with address 0/3 |
-| `message-signed.dcrmsg` | device | its answer as a file |
+| `message-expected.dcrmsg` | host | a request to sign "dcrpulse drill" with address 0/0, naming the address it expects; the device signed it |
+| `message-signed.dcrmsg` | device | its answer to `message.dcrmsg` as a file |
 | `message-signature.ur` | device | the same answer scanned from its `UR:DCR-SIGNATURE` code |
