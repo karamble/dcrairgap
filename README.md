@@ -30,7 +30,8 @@ seedhammer.com and checked against the standard's vectors and against frames
 recorded off the device. The decoder bounds the size of a series and the
 number of frames it keeps.
 
-The module depends on the dcrd modules only.
+The module depends on the dcrd modules and, for reading CBOR, on
+`fxamacker/cbor`.
 
 ## Use
 
