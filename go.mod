@@ -10,10 +10,7 @@ require github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 
 require github.com/decred/dcrd/dcrutil/v4 v4.0.3
 
-require (
-	github.com/decred/dcrd/hdkeychain/v3 v3.1.3
-	seedhammer.com v1.4.1
-)
+require github.com/decred/dcrd/hdkeychain/v3 v3.1.3
 
 require github.com/decred/dcrd/txscript/v4 v4.1.2
 

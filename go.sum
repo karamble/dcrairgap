@@ -44,5 +44,3 @@ golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
 golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 lukechampine.com/blake3 v1.3.0 h1:sJ3XhFINmHSrYCgl958hscfIa3bw8x4DqMP3u1YvoYE=
 lukechampine.com/blake3 v1.3.0/go.mod h1:0OFRp7fBtAylGVCO40o87sbupkyIGgbpv1+M1k1LM6k=
-seedhammer.com v1.4.1 h1:H+26qpk21zTxaa5ZKn5EO6m2jFbPAxLhA6gyXZ6cGI8=
-seedhammer.com v1.4.1/go.mod h1:ggm47Le836yx33Hn3x03m6exvqXj8OG7QKJMSeFDGHw=
