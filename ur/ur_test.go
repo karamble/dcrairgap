@@ -41,18 +41,21 @@ func TestDecodeDeviceAccountCode(t *testing.T) {
 func TestDeviceSeriesReassembles(t *testing.T) {
 	want := read(t, "signed.dcrtx")
 	frames := strings.Fields(string(read(t, "signed-frames.txt")))
+	// The capture holds part 2 and one repair frame numbered above the part
+	// count. Part 2 alone leaves the series open; the repair frame closes it.
 	var d Decoder
-	for _, f := range frames {
-		if _, err := d.Receive(f); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// The capture holds part 2 and one repair frame, so the series is open.
-	if have, total := d.Progress(); have != 1 || total != 2 {
-		t.Fatalf("progress %d of %d, want 1 of 2", have, total)
+	if done, err := d.Receive(frames[0]); err != nil || done {
+		t.Fatalf("part 2 alone: done %v, err %v", done, err)
 	}
 	if _, _, err := d.Result(); err == nil {
 		t.Fatal("incomplete series returned a result")
+	}
+	if done, err := d.Receive(frames[1]); err != nil || !done {
+		t.Fatalf("with the repair frame: done %v, err %v", done, err)
+	}
+	typ, got, err := d.Result()
+	if err != nil || typ != "dcr-signed-tx" || !bytes.Equal(got, want) {
+		t.Fatalf("type %q, equal %v, err %v", typ, bytes.Equal(got, want), err)
 	}
 	parts := EncodeParts("dcr-signed-tx", want, MaxFragment)
 	if len(parts) != 2 {
@@ -60,13 +63,6 @@ func TestDeviceSeriesReassembles(t *testing.T) {
 	}
 	if parts[1] != frames[0] {
 		t.Fatal("our part 2 differs from the device's part 2")
-	}
-	if done, err := d.Receive(parts[0]); err != nil || !done {
-		t.Fatalf("done %v, err %v", done, err)
-	}
-	typ, got, err := d.Result()
-	if err != nil || typ != "dcr-signed-tx" || !bytes.Equal(got, want) {
-		t.Fatalf("type %q, equal %v, err %v", typ, bytes.Equal(got, want), err)
 	}
 }
 
