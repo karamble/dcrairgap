@@ -63,11 +63,6 @@ regular tree only, script version 0, a path on every change output and on no
 other, no coin spent twice, no amount on a data output, and a fee that is at
 most 100000 atoms or at most 5% of the inputs.
 
-A balance can carry `NextIndex`, the index of the next receive address the
-host will hand out for the account (the `next_index` line of the balance text).
-A device app that reads it moves its Receive screen to that address; one that
-does not ignores the line.
-
 A request that sets `Network` (`dcrairgap.WireNetworkOf(params)`) is refused
 by the device while it is switched to another network. Without it the request
 is the eight fields of dcr-rs airgap format 3.

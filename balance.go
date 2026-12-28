@@ -35,10 +35,6 @@ type Balance struct {
 	// Via names the sender and AsOf the moment, both shown as given.
 	Via  string
 	AsOf string
-	// NextIndex, when set, is the index of the next receive address the host
-	// will hand out for the account. A device app that reads it shows that
-	// address next; one that does not ignores the line.
-	NextIndex *uint32
 }
 
 func plainText(s string, max int) bool {
@@ -90,12 +86,6 @@ func (b *Balance) Text() ([]byte, error) {
 	if b.AsOf != "" {
 		fmt.Fprintf(&sb, "asof=%s\n", b.AsOf)
 	}
-	if b.NextIndex != nil {
-		if *b.NextIndex >= hardened {
-			return nil, errors.New("next address index out of range")
-		}
-		fmt.Fprintf(&sb, "next_index=%d\n", *b.NextIndex)
-	}
 	if sb.Len() > maxBalanceSize {
 		return nil, errors.New("balance text too large")
 	}
@@ -132,16 +122,6 @@ func ParseBalance(text []byte) (*Balance, error) {
 			if fp, err := hex.DecodeString(v); err == nil && len(fp) == 4 {
 				b.AccountFP = (*[4]byte)(fp)
 			}
-		case "next_index":
-			if v == "" {
-				continue
-			}
-			n, err := strconv.ParseUint(v, 10, 32)
-			if err != nil || n >= hardened {
-				return nil, errors.New("balance text has an invalid next_index")
-			}
-			idx := uint32(n)
-			b.NextIndex = &idx
 		}
 	}
 	coins, err := strconv.ParseFloat(dcr, 64)
