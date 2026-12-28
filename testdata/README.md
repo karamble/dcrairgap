@@ -15,6 +15,9 @@ default seed; nothing here is secret.
 | `balance.ur` | host | a `UR:DCR-BALANCE` the device scanned and showed |
 | `send.dcrtx` | host | a sign request built with `cmd/dcrairgap` |
 | `send-signed-frames.txt` | device | the whole `UR:DCR-SIGNED-TX` loop it showed for `send.dcrtx`, two parts and two repair frames, repair frames first |
+| `net.dcrtx` | host | a sign request that names its network, built with `cmd/dcrairgap` |
+| `net-signed.dcrtx` | device | the transaction the hardened app (passport-decred `f3d5e96`) signed for it |
+| `net-signed-stream.txt` | device | five frames of the endless `UR:DCR-SIGNED-TX` stream it showed for it, all numbered above the part count |
 | `message.dcrmsg` | host | a request to sign "dcrairgap simulator check" with address 0/3 |
 | `message-signed.dcrmsg` | device | its answer as a file |
 | `message-signature.ur` | device | the same answer scanned from its `UR:DCR-SIGNATURE` code |

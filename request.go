@@ -10,7 +10,9 @@ import (
 	"fmt"
 
 	"github.com/decred/dcrd/chaincfg/chainhash"
+	"github.com/decred/dcrd/chaincfg/v3"
 	"github.com/decred/dcrd/dcrutil/v4"
+	"github.com/decred/dcrd/txscript/v4"
 	"github.com/decred/dcrd/wire"
 
 	"github.com/karamble/dcrairgap/internal/cbor"
@@ -22,6 +24,10 @@ const (
 	FormatVersion = 3
 	MaxInputs     = 1000
 	MaxOutputs    = 1000
+	// DeviceMaxInputs and DeviceMaxOutputs are what the Passport app signs,
+	// below what the format allows.
+	DeviceMaxInputs  = 64
+	DeviceMaxOutputs = 64
 	// MaxRequestSize is the largest request the device reads.
 	MaxRequestSize = 256 << 10
 	// FeeAlwaysAllowed is the fee in atoms accepted whatever its share.
@@ -74,15 +80,41 @@ type SignRequest struct {
 	Inputs    []Input
 	Outputs   []Output
 	AccountFP *[4]byte
+	// Network, when set, has the device refuse the request while it is
+	// switched to another network.
+	Network *WireNetwork
+}
+
+// WireNetwork is the number a sign request names its network by.
+type WireNetwork uint8
+
+// Networks the device signs for.
+const (
+	WireMainnet  WireNetwork = 0
+	WireTestnet3 WireNetwork = 1
+)
+
+// WireNetworkOf returns the number of chain parameters in a sign request.
+func WireNetworkOf(params *chaincfg.Params) (WireNetwork, error) {
+	switch params.Net {
+	case chaincfg.MainNetParams().Net:
+		return WireMainnet, nil
+	case chaincfg.TestNet3Params().Net:
+		return WireTestnet3, nil
+	}
+	return 0, errors.New("unsupported network " + params.Name)
 }
 
 // Encode returns the request as the device reads it from a .dcrtx file or a
 // UR:DCR-SIGN-REQUEST code.
 func (r *SignRequest) Encode() []byte {
 	var w cbor.Writer
-	if r.AccountFP != nil {
+	switch {
+	case r.Network != nil:
+		w.Array(9)
+	case r.AccountFP != nil:
 		w.Array(8)
-	} else {
+	default:
 		w.Array(7)
 	}
 	w.Uint(FormatVersion)
@@ -123,6 +155,11 @@ func (r *SignRequest) Encode() []byte {
 	}
 	if r.AccountFP != nil {
 		w.ByteString(r.AccountFP[:])
+	} else if r.Network != nil {
+		w.Null()
+	}
+	if r.Network != nil {
+		w.Uint(uint64(*r.Network))
 	}
 	return w.Bytes()
 }
@@ -151,6 +188,9 @@ func DecodeSignRequest(data []byte) (*SignRequest, error) {
 	}
 	if n < 7 {
 		return fail(errors.New("too few fields"))
+	}
+	if n > 9 {
+		return fail(errors.New("too many fields"))
 	}
 	version, err := r.Uint()
 	if err != nil {
@@ -201,8 +241,13 @@ func DecodeSignRequest(data []byte) (*SignRequest, error) {
 		}
 		req.AccountFP = (*[4]byte)(fp)
 	}
-	if err := r.SkipRest(n, 8); err != nil {
-		return fail(err)
+	if n > 8 && !r.Null() {
+		net, err := r.Uint()
+		if err != nil || net > uint64(WireTestnet3) {
+			return fail(errors.New("unsupported network"))
+		}
+		req.Network = new(WireNetwork)
+		*req.Network = WireNetwork(net)
 	}
 	if !r.Done() {
 		return fail(errors.New("trailing bytes"))
@@ -326,8 +371,14 @@ func (r *SignRequest) Validate() error {
 	if len(r.Inputs) == 0 || len(r.Outputs) == 0 {
 		return errors.New("transaction has no inputs or outputs")
 	}
-	if len(r.Inputs) > MaxInputs || len(r.Outputs) > MaxOutputs {
-		return errors.New("too many inputs or outputs")
+	if len(r.Inputs) > DeviceMaxInputs {
+		return fmt.Errorf("transaction has %d inputs, the device signs at most %d", len(r.Inputs), DeviceMaxInputs)
+	}
+	if len(r.Outputs) > DeviceMaxOutputs {
+		return fmt.Errorf("transaction has %d outputs, the device signs at most %d", len(r.Outputs), DeviceMaxOutputs)
+	}
+	if r.Network != nil && *r.Network > WireTestnet3 {
+		return errors.New("unsupported network")
 	}
 	if r.TxVersion != 1 {
 		return errors.New("unsupported transaction version")
@@ -372,6 +423,8 @@ func (r *SignRequest) Validate() error {
 			return errors.New("output amount exceeds max supply")
 		case out.Version != 0:
 			return errors.New("unsupported output script version")
+		case out.Value > 0 && len(out.PkScript) > 0 && out.PkScript[0] == txscript.OP_RETURN:
+			return errors.New("data output carries an amount that would be burned")
 		case out.Change != nil && !knownBranch(out.Change.Branch):
 			return errors.New("unknown output derivation branch")
 		case out.Change != nil && out.Change.Index >= hardened:

@@ -100,6 +100,22 @@ func TestRequestFromSpecMatchesDcrRsBytes(t *testing.T) {
 		t.Fatalf("request built from the spec differs from the fixture:\n got %x\nwant %x", got, want)
 	}
 
+	named := strings.Replace(string(specJSON), "{", `{"nameNetwork":true,`, 1)
+	got, err = runTool(t, []byte(named), "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "\x89"+string(want[1:])+"\x00" {
+		t.Fatalf("request naming its network: unexpected bytes %x", got)
+	}
+	view, err := runTool(t, []byte(got), "decode")
+	if err != nil || !strings.Contains(view, `"network": "mainnet"`) {
+		t.Fatalf("decode does not show the network: %v\n%s", err, view)
+	}
+	if view, _ := runTool(t, want, "decode"); strings.Contains(view, `"network"`) {
+		t.Fatalf("decode shows a network the request does not name:\n%s", view)
+	}
+
 	spec.Inputs[0].PrevIndex = 9
 	bad, _ := json.Marshal(spec)
 	if _, err := runTool(t, bad, "request"); err == nil {

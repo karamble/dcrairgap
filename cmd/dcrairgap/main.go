@@ -297,6 +297,7 @@ func describe(data []byte) (any, error) {
 			type requestView struct {
 				Account   uint32 `json:"account"`
 				AccountFP string `json:"accountFp,omitempty"`
+				Network   string `json:"network,omitempty"`
 				Fee       int64  `json:"fee"`
 				Valid     string `json:"valid"`
 				PrevTxs   string `json:"prevTxs"`
@@ -305,6 +306,10 @@ func describe(data []byte) (any, error) {
 			v := requestView{Account: req.Account, Fee: req.InputTotal() - req.OutputTotal(), Valid: "ok", PrevTxs: "ok", Tx: viewTx(req.UnsignedTx())}
 			if req.AccountFP != nil {
 				v.AccountFP = hex.EncodeToString(req.AccountFP[:])
+			}
+			if req.Network != nil {
+				v.Network = map[dcrairgap.WireNetwork]string{
+					dcrairgap.WireMainnet: dcrairgap.Mainnet, dcrairgap.WireTestnet3: dcrairgap.Testnet3}[*req.Network]
 			}
 			if err := req.Validate(); err != nil {
 				v.Valid = err.Error()
@@ -364,9 +369,12 @@ type requestSpec struct {
 	Network   string `json:"network"`
 	Account   uint32 `json:"account"`
 	AccountFP string `json:"accountFp"`
-	LockTime  uint32 `json:"lockTime"`
-	Expiry    uint32 `json:"expiry"`
-	Inputs    []struct {
+	// NameNetwork writes the network into the request, for the device to
+	// refuse it on another network.
+	NameNetwork bool   `json:"nameNetwork"`
+	LockTime    uint32 `json:"lockTime"`
+	Expiry      uint32 `json:"expiry"`
+	Inputs      []struct {
 		PrevTx    string  `json:"prevTx"`
 		PrevIndex uint32  `json:"prevIndex"`
 		Sequence  *uint32 `json:"sequence"`
@@ -398,6 +406,13 @@ func buildRequest(spec []byte) (*dcrairgap.SignRequest, error) {
 	req := &dcrairgap.SignRequest{TxVersion: wire.TxVersion, Account: s.Account, LockTime: s.LockTime, Expiry: s.Expiry}
 	if req.AccountFP, err = fingerprint(s.AccountFP); err != nil {
 		return nil, err
+	}
+	if s.NameNetwork {
+		net, err := dcrairgap.WireNetworkOf(params)
+		if err != nil {
+			return nil, err
+		}
+		req.Network = &net
 	}
 	for i, in := range s.Inputs {
 		raw, err := hex.DecodeString(in.PrevTx)

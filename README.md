@@ -20,7 +20,13 @@ format 3 and of [passport-decred](https://github.com/jzbz/passport-decred).
 | Message signature | device to host | `*-signed.dcrmsg` | `dcr-signature` |
 
 Package `ur` turns a payload into one UR code or a series of parts for an
-animated QR code, and collects scanned parts back into the payload.
+animated QR code, and collects scanned frames back into the payload. The
+device shows a long answer as an endless stream: each part once, then frames
+that mix several parts. `ur.Decoder` completes from any sufficient set of
+them, so a frame the camera missed does not matter. The mixing follows
+BCR-2020-005 and is resolved with `seedhammer.com/bc/fountain`. The decoder
+checks every frame before that code sees it and bounds the size of a series
+and the number of frames it keeps.
 
 ## Use
 
@@ -34,6 +40,7 @@ req := &dcrairgap.SignRequest{
 	TxVersion: 1,
 	Account:   accounts[0].Index,
 	AccountFP: &accounts[0].Fingerprint,
+	Network:   &network, // optional, see below
 	Inputs:    inputs,
 	Outputs:   outputs,
 }
@@ -51,10 +58,14 @@ if err == nil {
 }
 ```
 
-`Validate` applies the rules of the device: at most 1000 inputs and outputs,
+`Validate` applies the rules of the device: at most 64 inputs and 64 outputs,
 regular tree only, script version 0, a path on every change output and on no
-other, no coin spent twice, and a fee that is at most 100000 atoms or at most
-5% of the inputs.
+other, no coin spent twice, no amount on a data output, and a fee that is at
+most 100000 atoms or at most 5% of the inputs.
+
+A request that sets `Network` (`dcrairgap.WireNetworkOf(params)`) is refused
+by the device while it is switched to another network. Without it the request
+is the eight fields of dcr-rs airgap format 3.
 
 ## Command line tool
 
