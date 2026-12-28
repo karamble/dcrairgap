@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/decred/dcrd/chaincfg/chainhash"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
@@ -23,10 +24,12 @@ import (
 
 const (
 	messageVersion = 1
-	// MaxMessageSize is the largest message text accepted for signing.
-	MaxMessageSize = 16 << 10
-	signatureSize  = 65
-	messageMagic   = "Decred Signed Message:\n"
+	// MaxMessageSize is the largest message text the device signs, in bytes,
+	// and MaxMessageRequestSize the largest request it reads.
+	MaxMessageSize        = 4096
+	MaxMessageRequestSize = 8 << 10
+	signatureSize         = 65
+	messageMagic          = "Decred Signed Message:\n"
 )
 
 // MessageRequest asks the device to sign a message with the key of one
@@ -45,7 +48,8 @@ type MessageRequest struct {
 // Encode returns the request as the device reads it from a .dcrmsg file or a
 // UR:DCR-SIGN-MESSAGE code.
 func (m *MessageRequest) Encode() ([]byte, error) {
-	if _, err := Params(m.Network); err != nil {
+	params, err := Params(m.Network)
+	if err != nil {
 		return nil, err
 	}
 	if m.Account >= hardened || m.Index >= hardened || !knownBranch(m.Branch) {
@@ -53,6 +57,14 @@ func (m *MessageRequest) Encode() ([]byte, error) {
 	}
 	if m.Message == "" || len(m.Message) > MaxMessageSize {
 		return nil, errors.New("message request: message empty or too long")
+	}
+	if !utf8.ValidString(m.Message) {
+		return nil, errors.New("message request: message is not valid text")
+	}
+	if m.ExpectedAddress != "" {
+		if _, err := stdaddr.DecodeAddress(m.ExpectedAddress, params); err != nil {
+			return nil, errors.New("message request: expected address is not an address of the network")
+		}
 	}
 	var w cbor.Writer
 	if m.ExpectedAddress != "" {
