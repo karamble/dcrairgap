@@ -26,6 +26,9 @@ import (
 
 const deviceFP = "6ebc8332"
 
+// deviceAddress is the first receive address of the simulator device.
+const deviceAddress = "DsUWgKzqpXH9n2MtjJDo8GpaytcyYuWEa2k"
+
 func read(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile("testdata/" + name)
@@ -272,10 +275,10 @@ func TestMessageRequestAndSignature(t *testing.T) {
 	if hex.EncodeToString(enc) != want {
 		t.Fatalf("request bytes\n got %x\nwant %s", enc, want)
 	}
-	req.AccountFP, req.ExpectedAddress = nil, "DsExample"
-	enc, _ = req.Encode()
-	if enc[0] != 0x88 || !bytes.Contains(enc, []byte{0x03, 0xf6, 0x65}) {
-		t.Fatalf("request without fingerprint: %x", enc)
+	req.AccountFP, req.ExpectedAddress = nil, deviceAddress
+	enc, err = req.Encode()
+	if err != nil || enc[0] != 0x88 || !bytes.Contains(enc, []byte{0x03, 0xf6, 0x65}) || !bytes.HasSuffix(enc, []byte(deviceAddress)) {
+		t.Fatalf("request without fingerprint: %x (%v)", enc, err)
 	}
 	if _, err := (&MessageRequest{Network: Mainnet, Branch: 2, Message: "x"}).Encode(); err == nil {
 		t.Error("unknown branch accepted")
@@ -318,6 +321,48 @@ func TestMessageRequestAndSignature(t *testing.T) {
 
 // The request and its bytes are those of the cbor_layout_pins_v3_encoding test
 // in dcr-rs v0.6.3 (tests/airgap_review.rs, ISC, The dcr-rs developers).
+// The device signs a message of at most 4096 bytes of valid text, and with an
+// expected address only for one of its network.
+func TestMessageRequestKeepsToWhatTheDeviceSigns(t *testing.T) {
+	testnet, err := stdaddr.NewAddressPubKeyHashEcdsaSecp256k1V0(make([]byte, 20), chaincfg.TestNet3Params())
+	if err != nil {
+		t.Fatal(err)
+	}
+	longest := strings.Repeat("a", MaxMessageSize)
+	if MaxMessageSize != 4096 {
+		t.Fatalf("message limit %d", MaxMessageSize)
+	}
+	enc, err := (&MessageRequest{Network: Mainnet, Message: longest, ExpectedAddress: deviceAddress}).Encode()
+	if err != nil || len(enc) > MaxMessageRequestSize {
+		t.Fatalf("the longest message: %d bytes (%v)", len(enc), err)
+	}
+	if _, err := (&MessageRequest{Network: Testnet3, Message: "x", ExpectedAddress: testnet.String()}).Encode(); err != nil {
+		t.Fatalf("testnet address on testnet: %v", err)
+	}
+	for name, bad := range map[string]*MessageRequest{
+		"one byte too long":       {Network: Mainnet, Message: longest + "a"},
+		"empty":                   {Network: Mainnet},
+		"not valid text":          {Network: Mainnet, Message: "ok\xff"},
+		"address of another net":  {Network: Mainnet, Message: "x", ExpectedAddress: testnet.String()},
+		"mainnet address on test": {Network: Testnet3, Message: "x", ExpectedAddress: deviceAddress},
+		"not an address":          {Network: Mainnet, Message: "x", ExpectedAddress: "DsExample"},
+		"hardened account":        {Network: Mainnet, Message: "x", Account: hardened},
+		"hardened index":          {Network: Mainnet, Message: "x", Index: hardened},
+		"unknown network":         {Network: "simnet", Message: "x"},
+	} {
+		if _, err := bad.Encode(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// The bound is dcrd's first hardened index.
+	if hardened != 1<<31 {
+		t.Fatalf("hardened start %d", hardened)
+	}
+	if _, err := (&MessageRequest{Network: Mainnet, Message: "x", Account: hardened - 1, Index: hardened - 1}).Encode(); err != nil {
+		t.Fatalf("the largest path: %v", err)
+	}
+}
+
 func TestSignRequestMatchesDcrRsLayoutVector(t *testing.T) {
 	const golden = "87030100001a00067932818958200707070707070707070707070707" +
 		"07070707070707070707070707070707070701001affffffff1a075b" +

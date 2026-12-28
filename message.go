@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/decred/dcrd/chaincfg/chainhash"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/decred/dcrd/dcrutil/v4"
 	"github.com/decred/dcrd/txscript/v4/stdaddr"
 	"github.com/decred/dcrd/wire"
+	fxcbor "github.com/fxamacker/cbor/v2"
 
 	"github.com/karamble/dcrairgap/internal/cbor"
 	"github.com/karamble/dcrairgap/ur"
@@ -23,10 +25,12 @@ import (
 
 const (
 	messageVersion = 1
-	// MaxMessageSize is the largest message text accepted for signing.
-	MaxMessageSize = 16 << 10
-	signatureSize  = 65
-	messageMagic   = "Decred Signed Message:\n"
+	// MaxMessageSize is the largest message text the device signs, in bytes,
+	// and MaxMessageRequestSize the largest request it reads.
+	MaxMessageSize        = 4096
+	MaxMessageRequestSize = 8 << 10
+	signatureSize         = 65
+	messageMagic          = "Decred Signed Message:\n"
 )
 
 // MessageRequest asks the device to sign a message with the key of one
@@ -45,7 +49,8 @@ type MessageRequest struct {
 // Encode returns the request as the device reads it from a .dcrmsg file or a
 // UR:DCR-SIGN-MESSAGE code.
 func (m *MessageRequest) Encode() ([]byte, error) {
-	if _, err := Params(m.Network); err != nil {
+	params, err := Params(m.Network)
+	if err != nil {
 		return nil, err
 	}
 	if m.Account >= hardened || m.Index >= hardened || !knownBranch(m.Branch) {
@@ -53,6 +58,14 @@ func (m *MessageRequest) Encode() ([]byte, error) {
 	}
 	if m.Message == "" || len(m.Message) > MaxMessageSize {
 		return nil, errors.New("message request: message empty or too long")
+	}
+	if !utf8.ValidString(m.Message) {
+		return nil, errors.New("message request: message is not valid text")
+	}
+	if m.ExpectedAddress != "" {
+		if _, err := stdaddr.DecodeAddress(m.ExpectedAddress, params); err != nil {
+			return nil, errors.New("message request: expected address is not an address of the network")
+		}
 	}
 	var w cbor.Writer
 	if m.ExpectedAddress != "" {
@@ -75,6 +88,105 @@ func (m *MessageRequest) Encode() ([]byte, error) {
 		w.Text(m.ExpectedAddress)
 	}
 	return w.Bytes(), nil
+}
+
+// strictCBOR reads CBOR the way the device's reader does: definite lengths
+// only, no tags, valid text only, and nothing after the value.
+var strictCBOR = func() fxcbor.DecMode {
+	mode, err := fxcbor.DecOptions{
+		IndefLength:      fxcbor.IndefLengthForbidden,
+		TagsMd:           fxcbor.TagsForbidden,
+		UTF8:             fxcbor.UTF8RejectInvalid,
+		DupMapKey:        fxcbor.DupMapKeyEnforcedAPF,
+		MaxArrayElements: 16,
+		MaxNestedLevels:  4,
+	}.DecMode()
+	if err != nil {
+		panic(err)
+	}
+	return mode
+}()
+
+// cborField reads one field of a request into its Go type. The library
+// refuses another CBOR type and a number the type cannot hold; it would leave
+// a null as the zero value, so a null is refused here.
+func cborField[T any](raw fxcbor.RawMessage, name string) (v T, err error) {
+	if cborNull(raw) {
+		return v, fmt.Errorf("%s missing", name)
+	}
+	if err := strictCBOR.Unmarshal(raw, &v); err != nil {
+		return v, fmt.Errorf("malformed %s", name)
+	}
+	return v, nil
+}
+
+func cborNull(raw fxcbor.RawMessage) bool {
+	return len(raw) == 1 && (raw[0] == 0xf6 || raw[0] == 0xf7)
+}
+
+// DecodeMessageRequest reads a message signing request, a .dcrmsg file or the
+// payload of a UR:DCR-SIGN-MESSAGE code, and accepts what the device accepts.
+func DecodeMessageRequest(data []byte) (*MessageRequest, error) {
+	fail := func(err error) (*MessageRequest, error) { return nil, fmt.Errorf("message request: %w", err) }
+	if len(data) > MaxMessageRequestSize {
+		return fail(errors.New("too large"))
+	}
+	var fields []fxcbor.RawMessage
+	if err := strictCBOR.Unmarshal(data, &fields); err != nil {
+		return fail(errors.New("malformed request"))
+	}
+	if len(fields) != 7 && len(fields) != 8 {
+		return fail(fmt.Errorf("%d fields", len(fields)))
+	}
+	version, err := cborField[uint8](fields[0], "version")
+	if err != nil {
+		return fail(err)
+	}
+	if version != messageVersion {
+		return fail(fmt.Errorf("unsupported version %d", version))
+	}
+	m := &MessageRequest{}
+	if m.Network, err = cborField[string](fields[1], "network"); err != nil {
+		return fail(err)
+	}
+	params, err := Params(m.Network)
+	if err != nil {
+		return fail(err)
+	}
+	if m.Account, err = cborField[uint32](fields[2], "account"); err != nil {
+		return fail(err)
+	}
+	if m.Branch, err = cborField[uint32](fields[3], "branch"); err != nil {
+		return fail(err)
+	}
+	if m.Index, err = cborField[uint32](fields[4], "address index"); err != nil {
+		return fail(err)
+	}
+	if m.Account >= hardened || m.Index >= hardened || !knownBranch(m.Branch) {
+		return fail(errors.New("path out of range"))
+	}
+	if !cborNull(fields[5]) {
+		fp, err := cborField[[]byte](fields[5], "account fingerprint")
+		if err != nil || len(fp) != 4 {
+			return fail(errors.New("malformed account fingerprint"))
+		}
+		m.AccountFP = (*[4]byte)(fp)
+	}
+	if m.Message, err = cborField[string](fields[6], "message"); err != nil {
+		return fail(err)
+	}
+	if m.Message == "" || len(m.Message) > MaxMessageSize {
+		return fail(errors.New("message empty or too long"))
+	}
+	if len(fields) == 8 && !cborNull(fields[7]) {
+		if m.ExpectedAddress, err = cborField[string](fields[7], "expected address"); err != nil {
+			return fail(err)
+		}
+		if _, err := stdaddr.DecodeAddress(m.ExpectedAddress, params); err != nil {
+			return fail(errors.New("expected address is not an address of the network"))
+		}
+	}
+	return m, nil
 }
 
 // MessageSignature is the device's answer to a MessageRequest.

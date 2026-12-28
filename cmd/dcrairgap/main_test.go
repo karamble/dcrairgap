@@ -44,6 +44,10 @@ func TestDecodeNamesEveryFixture(t *testing.T) {
 		{[]byte(parts), "sign request"},
 		{fixture(t, "signed.dcrtx"), "signed transaction"},
 		{fixture(t, "balance.ur"), "balance"},
+		{fixture(t, "message.dcrmsg"), "message request"},
+		{fixture(t, "message-expected.dcrmsg"), "message request"},
+		{fixture(t, "message-signed.dcrmsg"), "message signature"},
+		{fixture(t, "message-signature.ur"), "message signature"},
 	}
 	for _, tc := range tests {
 		out, err := runTool(t, tc.input, "decode")
@@ -200,6 +204,56 @@ func TestURAndOutputFile(t *testing.T) {
 	}
 	if _, err := runTool(t, nil, "balance", "-atoms", "1", "-fp", "6ebc"); err == nil {
 		t.Error("a short fingerprint was accepted")
+	}
+}
+
+func TestDecodeShowsAMessageRequest(t *testing.T) {
+	out, err := runTool(t, fixture(t, "message-expected.dcrmsg"), "decode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Kind string
+		Data struct {
+			Network, Message, AccountFp, ExpectedAddress string
+			Account, Branch, Index                       uint32
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	d := got.Data
+	if got.Kind != "message request" || d.Network != dcrairgap.Mainnet || d.Message != "dcrpulse drill" ||
+		d.AccountFp != "6ebc8332" || d.ExpectedAddress != "DsUWgKzqpXH9n2MtjJDo8GpaytcyYuWEa2k" || d.Account != 0 || d.Branch != 0 || d.Index != 0 {
+		t.Fatalf("unexpected view:\n%s", out)
+	}
+
+	// The tool's own request, as a file and as the code the device scans.
+	req, err := runTool(t, nil, "message", "-m", "hello", "-index", "3", "-branch", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := runTool(t, []byte(req), "ur", "-type", "dcr-sign-message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string]string{"file": req, "code": code} {
+		view, err := runTool(t, []byte(in), "decode")
+		if err != nil || !strings.Contains(view, `"kind": "message request"`) || !strings.Contains(view, `"index": 3`) ||
+			!strings.Contains(view, `"branch": 1`) || !strings.Contains(view, `"message": "hello"`) {
+			t.Fatalf("%s: %v\n%s", name, err, view)
+		}
+		if strings.Contains(view, "accountFp") || strings.Contains(view, "expectedAddress") {
+			t.Fatalf("%s: fields shown that the request does not carry:\n%s", name, view)
+		}
+	}
+	// A code that says it is a message request but is not one is an error.
+	wrong, err := runTool(t, fixture(t, "message-signed.dcrmsg"), "ur", "-type", "dcr-sign-message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runTool(t, []byte(wrong), "decode"); err == nil {
+		t.Error("a signature under the request type was described")
 	}
 }
 

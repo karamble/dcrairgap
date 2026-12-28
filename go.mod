@@ -17,7 +17,10 @@ require (
 
 require github.com/decred/dcrd/txscript/v4 v4.1.2
 
-require github.com/decred/dcrd/wire v1.8.0
+require (
+	github.com/decred/dcrd/wire v1.8.0
+	github.com/fxamacker/cbor/v2 v2.9.0
+)
 
 require (
 	github.com/agl/ed25519 v0.0.0-20170116200512-5312a6153412 // indirect
@@ -29,7 +32,6 @@ require (
 	github.com/decred/dcrd/dcrec v1.0.1 // indirect
 	github.com/decred/dcrd/dcrec/edwards/v2 v2.0.4 // indirect
 	github.com/decred/slog v1.2.0 // indirect
-	github.com/fxamacker/cbor/v2 v2.9.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.0.9 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	golang.org/x/crypto v0.62.0 // indirect

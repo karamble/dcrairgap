@@ -13,6 +13,7 @@ import (
 	"errors"
 
 	"github.com/decred/dcrd/chaincfg/v3"
+	"github.com/decred/dcrd/hdkeychain/v3"
 )
 
 // UR types of the exchange.
@@ -40,7 +41,8 @@ const (
 	Testnet3 = "testnet3"
 )
 
-const hardened = 0x80000000
+// hardened is the first hardened child index.
+const hardened = hdkeychain.HardenedKeyStart
 
 // Params returns the chain parameters of a network name.
 func Params(network string) (*chaincfg.Params, error) {
