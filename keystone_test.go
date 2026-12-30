@@ -372,3 +372,85 @@ func TestDeviceNames(t *testing.T) {
 		t.Error("balance and file support")
 	}
 }
+
+func TestDecodeKeystoneMessageRequest(t *testing.T) {
+	inner, ok := UnwrapPayload(urPayload(t, "keystone-message.ur", URSignMessage))
+	if !ok {
+		t.Fatal("the scanned code is not wrapped")
+	}
+	m, err := DecodeKeystoneMessageRequest(inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Network != Mainnet || m.Account != 0 || m.Branch != 0 || m.Index != 0 || m.Message != keystoneMessage ||
+		m.AccountFP == nil || hex.EncodeToString(m.AccountFP[:]) != keystoneAccount0FP || m.ExpectedAddress != "" {
+		t.Errorf("decoded %+v", m)
+	}
+
+	// What the module writes it reads back, with and without a fingerprint.
+	for _, want := range []MessageRequest{
+		{Network: Testnet3, Account: 2, Branch: 1, Index: 7, Message: "t"},
+		{Network: Mainnet, Account: 4, Index: 9, Message: strings.Repeat("m", 2048), AccountFP: &[4]byte{1, 2, 3, 4}},
+	} {
+		payload, err := want.Payload(DeviceKeystone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inner, _ := UnwrapPayload(payload)
+		got, err := DecodeKeystoneMessageRequest(inner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Network != want.Network || got.Account != want.Account || got.Branch != want.Branch ||
+			got.Index != want.Index || got.Message != want.Message || (got.AccountFP == nil) != (want.AccountFP == nil) {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	}
+
+	if _, ok := UnwrapPayload(inner); ok {
+		t.Error("a bare request unwraps")
+	}
+	// A Passport request is not a Keystone request, and the reverse.
+	passport, err := (&MessageRequest{Network: Mainnet, Message: "m"}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeKeystoneMessageRequest(passport); err == nil {
+		t.Error("a Passport request read as a Keystone request")
+	}
+	if _, err := DecodeMessageRequest(inner); err == nil {
+		t.Error("a Keystone request read as a Passport request")
+	}
+
+	fields := func(v ...any) []byte {
+		b, err := fxcbor.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	msg := []byte("m")
+	refused := map[string][]byte{
+		"another version":   fields(2, 0, 0, 0, 0, msg),
+		"unknown network":   fields(1, 2, 0, 0, 0, msg),
+		"hardened account":  fields(1, 0, uint32(hardened), 0, 0, msg),
+		"hardened index":    fields(1, 0, 0, 0, uint32(hardened), msg),
+		"unknown branch":    fields(1, 0, 0, 2, 0, msg),
+		"empty message":     fields(1, 0, 0, 0, 0, []byte{}),
+		"long message":      fields(1, 0, 0, 0, 0, bytes.Repeat(msg, 2049)),
+		"message not text":  fields(1, 0, 0, 0, 0, []byte{0xff, 0xfe}),
+		"message as text":   fields(1, 0, 0, 0, 0, "m"),
+		"short fingerprint": fields(1, 0, 0, 0, 0, msg, []byte{1, 2, 3}),
+		"too few fields":    fields(1, 0, 0, 0, 0),
+		"too many fields":   fields(1, 0, 0, 0, 0, msg, []byte{1, 2, 3, 4}, 0),
+		"too large":         bytes.Repeat([]byte{0}, MaxMessageRequestSize+1),
+	}
+	for name, data := range refused {
+		if _, err := DecodeKeystoneMessageRequest(data); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := DecodeKeystoneMessageRequest(fields(1, 0, 0, 0, 0, msg)); err != nil {
+		t.Errorf("the smallest request refused: %v", err)
+	}
+}

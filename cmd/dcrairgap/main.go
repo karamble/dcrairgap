@@ -299,25 +299,39 @@ func viewTx(tx *wire.MsgTx) txView {
 // describe names what data is and returns its contents for printing.
 func describe(data []byte) (any, error) {
 	type result struct {
-		Kind string `json:"kind"`
-		Data any    `json:"data"`
+		Kind   string `json:"kind"`
+		Device string `json:"device,omitempty"`
+		Data   any    `json:"data"`
 	}
 	urType, payload, err := unwrap(data)
 	if err != nil {
 		return nil, err
 	}
+	// A Keystone carries its bytes in a map; what is described is the bytes.
+	device := dcrairgap.DevicePassport
+	switch urType {
+	case dcrairgap.URSignRequest, dcrairgap.URSignMessage, dcrairgap.URSignature:
+		if inner, ok := dcrairgap.UnwrapPayload(payload); ok {
+			payload, device = inner, dcrairgap.DeviceKeystone
+		}
+	}
+	named := ""
+	if device == dcrairgap.DeviceKeystone {
+		named = device.String()
+	}
 	trimmed := bytes.TrimSpace(data)
 	if urType == dcrairgap.URAccount || urType == dcrairgap.URAccounts || (urType == "" && (bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("dpub")) || bytes.HasPrefix(trimmed, []byte("tpub")))) {
-		accounts, err := dcrairgap.ParseAccounts(data)
+		pairing, err := dcrairgap.ParsePairing(data)
 		if err != nil {
 			return nil, err
 		}
+		accounts := pairing.Accounts
 		views := make([]map[string]any, len(accounts))
 		for i, a := range accounts {
 			views[i] = map[string]any{"network": a.Network, "index": a.Index, "name": a.Name, "xpub": a.XPub,
 				"fingerprint": hex.EncodeToString(a.Fingerprint[:]), "passphraseActive": a.PassphraseActive, "device": a.Device}
 		}
-		return result{"accounts", views}, nil
+		return result{"accounts", pairing.Device.String(), views}, nil
 	}
 	if urType == dcrairgap.URSignRequest || urType == "" {
 		if req, err := dcrairgap.DecodeSignRequest(payload); err == nil {
@@ -338,7 +352,7 @@ func describe(data []byte) (any, error) {
 				v.Network = map[dcrairgap.WireNetwork]string{
 					dcrairgap.WireMainnet: dcrairgap.Mainnet, dcrairgap.WireTestnet3: dcrairgap.Testnet3}[*req.Network]
 			}
-			if err := req.Validate(); err != nil {
+			if err := req.ValidateFor(device); err != nil {
 				v.Valid = err.Error()
 			}
 			if err := req.VerifyPrevTxs(); err != nil {
@@ -349,13 +363,17 @@ func describe(data []byte) (any, error) {
 					v.Tx.Outputs[i].Change = fmt.Sprintf("%d/%d", out.Change.Branch, out.Change.Index)
 				}
 			}
-			return result{"sign request", v}, nil
+			return result{"sign request", named, v}, nil
 		} else if urType != "" {
 			return nil, err
 		}
 	}
 	if urType == dcrairgap.URSignMessage || urType == "" {
-		if m, err := dcrairgap.DecodeMessageRequest(payload); err == nil {
+		decode := dcrairgap.DecodeMessageRequest
+		if device == dcrairgap.DeviceKeystone {
+			decode = dcrairgap.DecodeKeystoneMessageRequest
+		}
+		if m, err := decode(payload); err == nil {
 			v := map[string]any{"network": m.Network, "account": m.Account, "branch": m.Branch, "index": m.Index, "message": m.Message}
 			if m.AccountFP != nil {
 				v["accountFp"] = hex.EncodeToString(m.AccountFP[:])
@@ -363,14 +381,21 @@ func describe(data []byte) (any, error) {
 			if m.ExpectedAddress != "" {
 				v["expectedAddress"] = m.ExpectedAddress
 			}
-			return result{"message request", v}, nil
+			return result{"message request", named, v}, nil
 		} else if urType != "" {
 			return nil, err
 		}
 	}
+	if urType == dcrairgap.URSignature && device == dcrairgap.DeviceKeystone {
+		sig, err := dcrairgap.ParseMessageSignature(data)
+		if err != nil {
+			return nil, err
+		}
+		return result{"message signature", named, map[string]string{"signature": sig.Base64()}}, nil
+	}
 	if urType == dcrairgap.URSignature || urType == "" {
 		if sig, err := dcrairgap.DecodeMessageSignature(payload); err == nil {
-			return result{"message signature", map[string]string{
+			return result{"message signature", "", map[string]string{
 				"network":   sig.Network,
 				"address":   sig.Address,
 				"signature": sig.Base64(),
@@ -382,7 +407,11 @@ func describe(data []byte) (any, error) {
 	}
 	if urType == dcrairgap.URSignedTx || urType == "" {
 		if tx, err := dcrairgap.ParseSignedTx(data); err == nil {
-			return result{"signed transaction", viewTx(tx)}, nil
+			wrapped := ""
+			if _, ok := dcrairgap.UnwrapPayload(payload); ok && urType != "" {
+				wrapped = dcrairgap.DeviceKeystone.String()
+			}
+			return result{"signed transaction", wrapped, viewTx(tx)}, nil
 		} else if urType != "" {
 			return nil, err
 		}
@@ -396,13 +425,13 @@ func describe(data []byte) (any, error) {
 			if b.NextIndex != nil {
 				v["nextIndex"] = *b.NextIndex
 			}
-			return result{"balance", v}, nil
+			return result{"balance", "", v}, nil
 		} else if urType != "" {
 			return nil, err
 		}
 	}
 	if urType != "" {
-		return result{urType, hex.EncodeToString(payload)}, nil
+		return result{urType, "", hex.EncodeToString(payload)}, nil
 	}
 	return nil, errors.New("not a file or code of the exchange")
 }
