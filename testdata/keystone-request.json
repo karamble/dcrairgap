@@ -1,0 +1,27 @@
+{
+ "account": 0,
+ "accountFp": "34038f53",
+ "inputs": [
+  {
+   "branch": 0,
+   "index": 0,
+   "prevIndex": 0,
+   "prevTx": "010000000100000000000000000000000000000000000000000000000000000000000000000000000000ffffffff0100e1f5050000000000001976a91439f7e0bb5ebf4ae506206cc11bb6724c269bd6e188ac00000000000000000100c2eb0b0000000000000000ffffffff00"
+  }
+ ],
+ "network": "mainnet",
+ "outputs": [
+  {
+   "address": "DsYT48heuewZ3w4M73Uisnaxq1qDazZmSFv",
+   "value": 25000000
+  },
+  {
+   "address": "DsaMTL36sv7GvrgYySSTBNMvjKsYtD4rgZc",
+   "change": {
+    "Branch": 1,
+    "Index": 0
+   },
+   "value": 74990000
+  }
+ ]
+}

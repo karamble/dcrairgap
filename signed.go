@@ -53,6 +53,11 @@ func ParseSignedTx(data []byte) (*wire.MsgTx, error) {
 		if tx, ok := deserializeTx(payload); ok {
 			return tx, nil
 		}
+		if inner, ok := unwrapBytes(payload); ok {
+			if tx, ok := deserializeTx(inner); ok {
+				return tx, nil
+			}
+		}
 		return nil, errors.New("code holds no signed transaction")
 	}
 	if raw, err := hex.DecodeString(text); err == nil {

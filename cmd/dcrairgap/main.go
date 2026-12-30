@@ -29,13 +29,15 @@ const usage = `usage: dcrairgap <command> [flags] [file]
 
   decode [file]                    describe a file or scanned UR codes as JSON
   ur -type <type> [file]           print a file as UR code(s), one per line
-  request [spec.json]              write a sign request built from a JSON spec
+  request [-device d] [spec.json]  write a sign request built from a JSON spec
   check <request> <signed>         check a signed transaction against its request
   balance -atoms <n> [flags]       write the balance text for the device
-  message -m <text> [flags]        write a message signing request
+  message -m <text> [flags]        write a message signing request (-device d)
   verify -m <text> [signature]     check a message signature from the device
 
 Input comes from the file or from standard input; -o names an output file.
+-device is passport (default) or keystone and selects the payload of the
+code that device reads.
 `
 
 func main() {
@@ -105,7 +107,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return write([]byte(strings.Join(parts, "\n") + "\n"))
 
 	case "request":
+		deviceName := fs.String("device", "passport", "signing device")
 		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		device, err := dcrairgap.ParseDevice(*deviceName)
+		if err != nil {
 			return err
 		}
 		data, err := input()
@@ -116,7 +123,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return write(req.Encode())
+		payload, err := req.Payload(device)
+		if err != nil {
+			return err
+		}
+		return write(payload)
 
 	case "check":
 		if err := fs.Parse(args[1:]); err != nil {
@@ -186,18 +197,22 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		fs.StringVar(&m.Message, "m", "", "message")
 		fs.StringVar(&m.ExpectedAddress, "address", "", "address the device must sign with")
 		fp := fs.String("fp", "", "account fingerprint, hex")
+		deviceName := fs.String("device", "passport", "signing device")
 		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		device, err := dcrairgap.ParseDevice(*deviceName)
+		if err != nil {
 			return err
 		}
 		if account > 1<<31 || branch > 1<<31 || index > 1<<31 {
 			return errors.New("path out of range")
 		}
 		m.Account, m.Branch, m.Index = uint32(account), uint32(branch), uint32(index)
-		var err error
 		if m.AccountFP, err = fingerprint(*fp); err != nil {
 			return err
 		}
-		b, err := m.Encode()
+		b, err := m.Payload(device)
 		if err != nil {
 			return err
 		}
@@ -205,6 +220,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	case "verify":
 		message := fs.String("m", "", "message")
+		address := fs.String("address", "", "address asked to sign, for a signature that names none")
+		network := fs.String("network", dcrairgap.Mainnet, "network of that address")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -216,6 +233,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+		sig.Bind(*network, *address)
 		if err := sig.Verify(*message); err != nil {
 			return err
 		}
@@ -289,7 +307,7 @@ func describe(data []byte) (any, error) {
 		return nil, err
 	}
 	trimmed := bytes.TrimSpace(data)
-	if urType == dcrairgap.URAccount || (urType == "" && (bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("dpub")) || bytes.HasPrefix(trimmed, []byte("tpub")))) {
+	if urType == dcrairgap.URAccount || urType == dcrairgap.URAccounts || (urType == "" && (bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("dpub")) || bytes.HasPrefix(trimmed, []byte("tpub")))) {
 		accounts, err := dcrairgap.ParseAccounts(data)
 		if err != nil {
 			return nil, err

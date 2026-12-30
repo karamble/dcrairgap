@@ -19,6 +19,7 @@ import (
 // UR types of the exchange.
 const (
 	URAccount     = "dcr-account"
+	URAccounts    = "dcr-accounts"
 	URSignRequest = "dcr-sign-request"
 	URSignedTx    = "dcr-signed-tx"
 	URSignMessage = "dcr-sign-message"

@@ -365,17 +365,24 @@ func (r *SignRequest) OutputTotal() int64 {
 
 func knownBranch(b uint32) bool { return b == branchExt || b == branchInt }
 
-// Validate reports the first reason the device would refuse the request. It
+// Validate reports the first reason a Passport would refuse the request. It
 // needs no keys.
-func (r *SignRequest) Validate() error {
+func (r *SignRequest) Validate() error { return r.ValidateFor(DevicePassport) }
+
+// ValidateFor reports the first reason the device would refuse the request.
+func (r *SignRequest) ValidateFor(d Device) error {
+	if !d.known() {
+		return errors.New("unknown signing device")
+	}
+	limits := d.Limits()
 	if len(r.Inputs) == 0 || len(r.Outputs) == 0 {
 		return errors.New("transaction has no inputs or outputs")
 	}
-	if len(r.Inputs) > DeviceMaxInputs {
-		return fmt.Errorf("transaction has %d inputs, the device signs at most %d", len(r.Inputs), DeviceMaxInputs)
+	if len(r.Inputs) > limits.Inputs {
+		return fmt.Errorf("transaction has %d inputs, the device signs at most %d", len(r.Inputs), limits.Inputs)
 	}
-	if len(r.Outputs) > DeviceMaxOutputs {
-		return fmt.Errorf("transaction has %d outputs, the device signs at most %d", len(r.Outputs), DeviceMaxOutputs)
+	if len(r.Outputs) > limits.Outputs {
+		return fmt.Errorf("transaction has %d outputs, the device signs at most %d", len(r.Outputs), limits.Outputs)
 	}
 	if r.Network != nil && *r.Network > WireTestnet3 {
 		return errors.New("unsupported network")
@@ -387,6 +394,7 @@ func (r *SignRequest) Validate() error {
 		return errors.New("hardened account number")
 	}
 	var inTotal, outTotal int64
+	var opReturns int
 	seen := make(map[wire.OutPoint]bool, len(r.Inputs))
 	for i := range r.Inputs {
 		in := &r.Inputs[i]
@@ -430,6 +438,9 @@ func (r *SignRequest) Validate() error {
 		case out.Change != nil && out.Change.Index >= hardened:
 			return errors.New("hardened output address index")
 		}
+		if len(out.PkScript) > 0 && out.PkScript[0] == txscript.OP_RETURN {
+			opReturns++
+		}
 		outTotal += out.Value
 		if outTotal > dcrutil.MaxAmount {
 			return errors.New("output total exceeds max supply")
@@ -444,10 +455,25 @@ func (r *SignRequest) Validate() error {
 	if err := r.VerifyPrevTxs(); err != nil {
 		return err
 	}
-	if len(r.Encode()) > MaxRequestSize {
+	if limits.OpReturns > 0 && opReturns > limits.OpReturns {
+		return fmt.Errorf("transaction has %d data outputs, the device signs at most %d", opReturns, limits.OpReturns)
+	}
+	if len(r.Encode()) > limits.RequestSize {
 		return errors.New("sign request too large for the device")
 	}
 	return nil
+}
+
+// Payload returns the request as the payload of a UR:DCR-SIGN-REQUEST code
+// for the device.
+func (r *SignRequest) Payload(d Device) ([]byte, error) {
+	if err := r.ValidateFor(d); err != nil {
+		return nil, err
+	}
+	if d == DeviceKeystone {
+		return wrapBytes(r.Encode()), nil
+	}
+	return r.Encode(), nil
 }
 
 // VerifyPrevTxs checks every input's amount and script against the funding

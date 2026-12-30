@@ -90,6 +90,35 @@ func (m *MessageRequest) Encode() ([]byte, error) {
 	return w.Bytes(), nil
 }
 
+// Payload returns the request as the payload of a UR:DCR-SIGN-MESSAGE code
+// for the device.
+func (m *MessageRequest) Payload(d Device) ([]byte, error) {
+	switch d {
+	case DevicePassport:
+		return m.Encode()
+	case DeviceKeystone:
+	default:
+		return nil, errors.New("unknown signing device")
+	}
+	if m.Account >= hardened || m.Index >= hardened || !knownBranch(m.Branch) {
+		return nil, errors.New("message request: path out of range")
+	}
+	if m.Message == "" || len(m.Message) > d.Limits().MessageSize {
+		return nil, errors.New("message request: message empty or too long")
+	}
+	if !utf8.ValidString(m.Message) {
+		return nil, errors.New("message request: message is not valid text")
+	}
+	if m.ExpectedAddress != "" {
+		return nil, errors.New("message request: the device takes no expected address")
+	}
+	req, err := m.keystoneMessageRequest()
+	if err != nil {
+		return nil, err
+	}
+	return wrapBytes(req), nil
+}
+
 // strictCBOR reads CBOR the way the device's reader does: definite lengths
 // only, no tags, valid text only, and nothing after the value.
 var strictCBOR = func() fxcbor.DecMode {
@@ -189,7 +218,8 @@ func DecodeMessageRequest(data []byte) (*MessageRequest, error) {
 	return m, nil
 }
 
-// MessageSignature is the device's answer to a MessageRequest.
+// MessageSignature is the device's answer to a MessageRequest. A Keystone
+// returns the signature alone, the other fields stay empty.
 type MessageSignature struct {
 	Network   string
 	Address   string
@@ -242,7 +272,7 @@ func DecodeMessageSignature(data []byte) (*MessageSignature, error) {
 
 // ParseMessageSignature reads what the device returns for a message request:
 // the bytes of a <stem>-signed.dcrmsg file or a scanned UR:DCR-SIGNATURE
-// code.
+// code, of either device.
 func ParseMessageSignature(data []byte) (*MessageSignature, error) {
 	text := strings.TrimSpace(string(data))
 	if len(text) > 3 && strings.EqualFold(text[:3], "ur:") {
@@ -253,9 +283,23 @@ func ParseMessageSignature(data []byte) (*MessageSignature, error) {
 		if urType != URSignature {
 			return nil, fmt.Errorf("code is %q, not a message signature", urType)
 		}
+		if sig, ok := unwrapBytes(payload); ok {
+			if len(sig) != signatureSize {
+				return nil, errors.New("message signature: malformed signature")
+			}
+			return &MessageSignature{Signature: sig}, nil
+		}
 		data = payload
 	}
 	return DecodeMessageSignature(data)
+}
+
+// Bind names the network and address a signature that carries neither was
+// asked for, so Verify checks it against them.
+func (s *MessageSignature) Bind(network, address string) {
+	if s.Address == "" {
+		s.Network, s.Address = network, address
+	}
 }
 
 // Base64 returns the signature in the form dcrwallet and dcrd verify.

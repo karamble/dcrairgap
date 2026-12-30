@@ -1,12 +1,15 @@
 # dcrairgap
 
-Go package for the host side of the air-gapped exchange with the Decred app on
-a Foundation Passport Prime. A wallet on a networked machine prepares what the
+Go package for the host side of the air-gapped exchange with a Decred signing
+device: the Decred app on a Foundation Passport Prime, and the Decred firmware
+for the Keystone 3 Pro. A wallet on a networked machine prepares what the
 device needs, the device signs offline, and the answer travels back as a file
 or as QR codes. The package holds no keys and talks to no wallet.
 
 The formats are those of [dcr-rs](https://github.com/jzbz/dcr-rs) airgap
-format 3 and of [passport-decred](https://github.com/jzbz/passport-decred).
+format 3, of [passport-decred](https://github.com/jzbz/passport-decred) and of
+the `decred` branch of
+[keystone3-firmware](https://github.com/jzbz/keystone3-firmware).
 
 ## What it covers
 
@@ -36,6 +39,23 @@ The module depends on the dcrd modules and, for reading CBOR, on
 A message signing request carries a message of at most 4096 bytes of text,
 the most the device signs. `MessageRequest.Encode` writes one and
 `DecodeMessageRequest` reads one back, accepting what the device accepts.
+
+## Devices
+
+`Device` names the device an exchange is held with. `ParsePairing` tells it
+from what the device exports, and `SignRequest.Payload` and
+`MessageRequest.Payload` write the code that device reads. Answers of either
+device are read by the same functions.
+
+| | Passport Prime | Keystone 3 Pro |
+|---|---|---|
+| Pairing | `dcr-account`, one account, or a `.dcracct` file | `dcr-accounts`, accounts 0 to 4 of mainnet and testnet in one code |
+| Code payload | the bytes themselves | the bytes in a CBOR map `{1: bytes}` |
+| Sign request | dcr-rs format 3 | the same |
+| Message request | its own layout, may name the expected address | the dcr-rs layout, the signature comes back alone |
+| Balance display, files | yes | no |
+| Largest request | 64 inputs, 64 outputs | 32 inputs, 32 outputs, 4 data outputs, 16 KiB |
+| Largest message | 4096 bytes | 2048 bytes |
 
 ## Use
 

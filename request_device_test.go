@@ -157,3 +157,19 @@ func TestDeviceSignsRequestNamingItsNetwork(t *testing.T) {
 		}
 	}
 }
+
+// padFunding returns in spending a funding transaction that carries a data
+// output of pad besides the one it spends.
+func padFunding(t *testing.T, in Input, pad []byte) Input {
+	t.Helper()
+	funding := wire.NewMsgTx()
+	funding.LockTime = in.Index
+	funding.AddTxOut(wire.NewTxOut(in.ValueIn, in.PrevScript))
+	funding.AddTxOut(wire.NewTxOut(0, pad))
+	prefix, err := funding.BytesPrefix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.PrevHash, in.PrevTxPrefix = funding.TxHash(), prefix
+	return in
+}
