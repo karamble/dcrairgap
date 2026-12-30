@@ -72,6 +72,9 @@ func (w *Writer) Int(i int64) {
 // Array writes the head of an array of n items.
 func (w *Writer) Array(n int) { w.head(majorArray, uint64(n)) }
 
+// Map starts a map of n pairs.
+func (w *Writer) Map(n int) { w.head(majorMap, uint64(n)) }
+
 // ByteString writes a byte string.
 func (w *Writer) ByteString(b []byte) {
 	w.head(majorBytes, uint64(len(b)))

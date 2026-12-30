@@ -89,32 +89,61 @@ func (a *Account) check(wantFP *[4]byte) error {
 	return nil
 }
 
-// ParseAccounts reads what a device exports for pairing: a .dcracct file, a
-// UR:DCR-ACCOUNT code (several scanned parts separated by white space), or a
-// bare account key.
+// Pairing is what a device exports to pair a watch-only wallet. Device is
+// zero when the export does not tell, as with a bare account key.
+type Pairing struct {
+	Device            Device
+	Accounts          []Account
+	MasterFingerprint *[4]byte
+	Label             string
+}
+
+// ParseAccounts reads the accounts of what a device exports for pairing.
 func ParseAccounts(input []byte) ([]Account, error) {
+	p, err := ParsePairing(input)
+	if err != nil {
+		return nil, err
+	}
+	return p.Accounts, nil
+}
+
+// ParsePairing reads what a device exports for pairing: a .dcracct file, a
+// UR:DCR-ACCOUNT or UR:DCR-ACCOUNTS code (several scanned parts separated by
+// white space), or a bare account key.
+func ParsePairing(input []byte) (*Pairing, error) {
 	input = bytes.TrimSpace(input)
 	if len(input) == 0 || len(input) > maxAccountInput {
 		return nil, errors.New("account export is empty or too large")
 	}
 	switch {
 	case input[0] == '{':
-		return parseAccountFile(input)
+		accounts, err := parseAccountFile(input)
+		if err != nil {
+			return nil, err
+		}
+		return &Pairing{Device: DevicePassport, Accounts: accounts}, nil
 	case len(input) > 3 && strings.EqualFold(string(input[:3]), "ur:"):
 		urType, payload, err := ur.Decode(strings.Fields(string(input))...)
 		if err != nil {
 			return nil, err
 		}
-		if urType != URAccount {
-			return nil, fmt.Errorf("code is %q, not an account", urType)
+		switch urType {
+		case URAccount:
+			a, err := parseAccountCode(payload)
+			if err != nil {
+				return nil, err
+			}
+			return &Pairing{Device: DevicePassport, Accounts: []Account{a}}, nil
+		case URAccounts:
+			return parseKeystoneAccounts(payload)
 		}
-		a, err := parseAccountCode(payload)
-		if err != nil {
-			return nil, err
-		}
-		return []Account{a}, nil
+		return nil, fmt.Errorf("code is %q, not an account", urType)
 	}
-	return parseBareKey(string(input))
+	accounts, err := parseBareKey(string(input))
+	if err != nil {
+		return nil, err
+	}
+	return &Pairing{Accounts: accounts}, nil
 }
 
 func parseBareKey(xpub string) ([]Account, error) {

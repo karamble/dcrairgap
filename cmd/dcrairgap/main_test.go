@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/karamble/dcrairgap"
+	"github.com/karamble/dcrairgap/ur"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -48,6 +49,7 @@ func TestDecodeNamesEveryFixture(t *testing.T) {
 		{fixture(t, "message-expected.dcrmsg"), "message request"},
 		{fixture(t, "message-signed.dcrmsg"), "message signature"},
 		{fixture(t, "message-signature.ur"), "message signature"},
+		{fixture(t, "keystone-accounts.ur"), "accounts"},
 	}
 	for _, tc := range tests {
 		out, err := runTool(t, tc.input, "decode")
@@ -313,5 +315,138 @@ func TestVerifyDeviceSignature(t *testing.T) {
 	out, err = runTool(t, fixture(t, "message-signed.dcrmsg"), "decode")
 	if err != nil || !strings.Contains(out, `"kind": "message signature"`) {
 		t.Fatalf("decode gave %q (%v)", out, err)
+	}
+}
+
+// scanned returns the payload of the codes in a fixture.
+func scanned(t *testing.T, name string) string {
+	t.Helper()
+	_, payload, err := ur.Decode(strings.Fields(string(fixture(t, name)))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(payload)
+}
+
+func TestDeviceFlagWritesWhatTheKeystoneAccepted(t *testing.T) {
+	out, err := runTool(t, fixture(t, "keystone-request.json"), "request", "-device", "keystone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != scanned(t, "keystone-request.ur") {
+		t.Errorf("request payload differs from the scanned series: %x", out)
+	}
+	plain, err := runTool(t, fixture(t, "keystone-request.json"), "request")
+	if err != nil || plain != string(fixture(t, "keystone-request.dcrtx")) {
+		t.Errorf("request without a device is not the bare request: %v", err)
+	}
+	out, err = runTool(t, nil, "message", "-device", "keystone", "-m", "dcrpulse keystone check", "-fp", "34038f53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != scanned(t, "keystone-message.ur") {
+		t.Errorf("message payload differs from the scanned code: %x", out)
+	}
+	if _, err := runTool(t, nil, "message", "-device", "ledger", "-m", "m"); err == nil {
+		t.Error("an unknown device was accepted")
+	}
+	if _, err := runTool(t, nil, "message", "-device", "keystone", "-m", "m", "-address", "DsWFQxDjiMVEanqnZgsg4P4KSbEQ7qSfXM8"); err == nil {
+		t.Error("an expected address was accepted for the Keystone")
+	}
+}
+
+func TestVerifyKeystoneSignature(t *testing.T) {
+	const address = "DsWFQxDjiMVEanqnZgsg4P4KSbEQ7qSfXM8"
+	out, err := runTool(t, fixture(t, "keystone-signature.ur"), "verify", "-m", "dcrpulse keystone check", "-address", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, address+"\n") {
+		t.Errorf("output %q", out)
+	}
+	if _, err := runTool(t, fixture(t, "keystone-signature.ur"), "verify", "-m", "another message", "-address", address); err == nil {
+		t.Error("the signature verified another message")
+	}
+	if _, err := runTool(t, fixture(t, "keystone-signature.ur"), "verify", "-m", "dcrpulse keystone check"); err == nil {
+		t.Error("the signature verified without an address")
+	}
+}
+
+func TestDecodeDescribesKeystoneCodes(t *testing.T) {
+	type view struct {
+		Kind   string
+		Device string
+		Data   json.RawMessage
+	}
+	decode := func(name string) view {
+		t.Helper()
+		out, err := runTool(t, fixture(t, name), "decode")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var v view
+		if err := json.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return v
+	}
+	for name, kind := range map[string]string{
+		"keystone-accounts.ur":  "accounts",
+		"keystone-request.ur":   "sign request",
+		"keystone-signed.ur":    "signed transaction",
+		"keystone-message.ur":   "message request",
+		"keystone-signature.ur": "message signature",
+	} {
+		if v := decode(name); v.Kind != kind || v.Device != "keystone" {
+			t.Errorf("%s: kind %q device %q", name, v.Kind, v.Device)
+		}
+	}
+	// The Passport's codes stay without a device, its pairing names it.
+	for name, device := range map[string]string{
+		"account.ur": "passport", "request-part1.ur": "", "message-signature.ur": "", "send-signed-frames.txt": "",
+	} {
+		input := name
+		if name == "request-part1.ur" {
+			out, err := runTool(t, []byte(string(fixture(t, "request-part1.ur"))+"\n"+string(fixture(t, "request-part2.ur"))), "decode")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v view
+			if err := json.Unmarshal([]byte(out), &v); err != nil || v.Device != device {
+				t.Errorf("%s: device %q (%v)", input, v.Device, err)
+			}
+			continue
+		}
+		if v := decode(name); v.Device != device {
+			t.Errorf("%s: device %q, want %q", name, v.Device, device)
+		}
+	}
+
+	var req struct {
+		Account   uint32
+		AccountFp string
+		Fee       int64
+		Valid     string
+		PrevTxs   string
+	}
+	if err := json.Unmarshal(decode("keystone-request.ur").Data, &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.AccountFp != "34038f53" || req.Fee != 10000 || req.Valid != "ok" || req.PrevTxs != "ok" {
+		t.Errorf("sign request %+v", req)
+	}
+	var msg struct {
+		Network, Message, AccountFp string
+		Index                       uint32
+	}
+	if err := json.Unmarshal(decode("keystone-message.ur").Data, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.Network != "mainnet" || msg.Message != "dcrpulse keystone check" || msg.AccountFp != "34038f53" {
+		t.Errorf("message request %+v", msg)
+	}
+	var sig struct{ Signature string }
+	if err := json.Unmarshal(decode("keystone-signature.ur").Data, &sig); err != nil || len(sig.Signature) != 88 {
+		t.Errorf("signature %q (%v)", sig.Signature, err)
 	}
 }

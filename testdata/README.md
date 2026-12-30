@@ -22,3 +22,19 @@ default seed; nothing here is secret.
 | `message-expected.dcrmsg` | host | a request to sign "dcrpulse drill" with address 0/0, naming the address it expects; the device signed it |
 | `message-signed.dcrmsg` | device | its answer to `message.dcrmsg` as a file |
 | `message-signature.ur` | device | the same answer scanned from its `UR:DCR-SIGNATURE` code |
+
+## Keystone
+
+Made on 2026-12-30 with the simulator build of `jzbz/keystone3-firmware`, branch
+`decred` (commit 55e518c, dcr-rs 0.7.0). The accounts belong to a seed made in
+the simulator for this purpose; nothing here is secret.
+
+| File | Made by | What |
+|---|---|---|
+| `keystone-accounts.ur` | device | frames of its `UR:DCR-ACCOUNTS` pairing series, eight parts |
+| `keystone-request.json` | host | the spec `cmd/dcrairgap request` built the request from |
+| `keystone-request.dcrtx` | host | a sign request spending a made-up 1 DCR output of account 0, built with `cmd/dcrairgap` |
+| `keystone-request.ur` | host | the same request as the two-part `UR:DCR-SIGN-REQUEST` series the device scanned and accepted |
+| `keystone-signed.ur` | device | frames of the `UR:DCR-SIGNED-TX` series it showed for it |
+| `keystone-message.ur` | host | a `UR:DCR-SIGN-MESSAGE` asking address 0/0 to sign "dcrpulse keystone check"; the device signed it |
+| `keystone-signature.ur` | device | its `UR:DCR-SIGNATURE` answer |
